@@ -40,6 +40,8 @@ export type PetUi = {
   showIdle: boolean
   notify: boolean
   cheapModel: string
+  /** The saved language preference; absent in state saved before the setting existed. */
+  language?: 'auto' | 'vi' | 'en'
   composer?: Composer
   notice?: string
 }

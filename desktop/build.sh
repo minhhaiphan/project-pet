@@ -7,7 +7,7 @@ here=${0:A:h}
 dest=${1:-$HOME/Applications}
 app="$dest/ProjectPet.app"
 archs=(${=ARCHS:-arm64 x86_64})
-version=0.2.0
+version=0.3.0
 
 if ! xcrun --find swiftc >/dev/null 2>&1; then
   echo "Cần Xcode Command Line Tools để build. Chạy: xcode-select --install" >&2

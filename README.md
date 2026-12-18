@@ -1,110 +1,119 @@
-# Pet dự án
+# Project Pet
 
-Một con pet theo dõi mọi session Claude Code bạn đang chạy song song trong Claude Desktop: session nào cần bạn, đang chạy, vừa xong, đang có subagent nào làm việc, model nào tốn token, và còn bao nhiêu hạn mức usage. Pet ở ngay trong Claude, và có thêm một con pet nổi trên desktop macOS.
+A pet for Claude Desktop on macOS that keeps an eye on every Claude Code session you run in parallel: which ones need you, which are running or just finished, which subagents are at work, which sessions use a costly model, and how much of your usage limits is left. It lives in a pane inside Claude, and as a small pet floating on your desktop.
 
-*A pet for Claude Desktop (macOS) that watches all your parallel Claude Code sessions: which need you, which are running or just finished, their subagents, costly models, and your usage limits. Interface in Vietnamese.*
+[Tiếng Việt](README.vi.md)
 
-![Bảng danh sách và pet nổi trên desktop](docs/screenshot.png)
+![The project list and the floating pet on the desktop](docs/screenshot.png)
 
-## Tính năng
+## Features
 
-- **Mọi session ở một chỗ**: Cần bạn, Đang chạy, Vừa xong, Đang rảnh, có lùi dòng cho session con. Bấm một dòng để mở đúng session đó.
-- **Con nhỏ cho mỗi subagent**: session nào tạo subagent thì có thêm một con pet nhỏ đứng cạnh pet chính cho đến khi subagent xong.
-- **Usage luôn hiện**: hạn mức 5 giờ, tuần và Fable ngay dưới chân pet, không cần bấm.
-- **Nhắc model tốn token**: đánh dấu session chạy Opus hoặc Fable, và đổi nhanh sang Sonnet ngay trong khung Pet dự án.
-- **Thông báo macOS** khi một session cần bạn hoặc vừa chạy xong.
-- **Hỏi pet và tạo phiên mới** ngay từ bảng trên desktop.
-- **4 loại pet**: Gấu cam, Mèo xám, Slime xanh, Cua cam.
+- **Every session in one place**, grouped as Needs you, Running, Just done and Idle, with sessions started by another one indented under it. Click a row to open that session.
+- **A mini pet for every subagent.** When a session spawns subagents, a smaller pet works beside the main one for each of them, and the session's row counts them, until they finish.
+- **Usage always visible**: the 5-hour, weekly and Fable limits sit right under the pet, no click needed.
+- **Costly model warnings**: sessions running Opus or Fable are flagged, and the Project pet pane can switch them to Sonnet in one click.
+- **macOS notifications** when a session needs you or has just finished.
+- **Ask the pet, or start a new session**, straight from the desktop panel.
+- **Four pets**: orange bear, gray cat, green slime and orange crab.
+- **English and Vietnamese**, chosen in Settings.
 
-![Bốn loại pet ở các trạng thái ngủ, bận, vui, cần bạn](docs/species.png)
+![Subagents working beside the pet, and counted on their session's row](docs/subagents.png)
 
-## Yêu cầu
+![The four pets asleep, busy, happy and asking for you](docs/species.png)
 
-- macOS 14 trở lên.
-- **Claude Desktop, tab Code.** Plugin đọc danh sách session qua công cụ quản lý session của app Claude Desktop. Trong Claude Code chạy ở terminal không có công cụ này, nên pet chỉ báo lỗi. Pet không thấy được Cowork và các cuộc chat thường.
-- Muốn có pet nổi trên desktop: Xcode Command Line Tools (để build app ngay trên máy). Cài bằng `xcode-select --install`.
+## Requirements
 
-## Cài đặt
+- macOS 14 or later.
+- **Claude Desktop, Code tab.** The plugin reads your sessions through the Claude Desktop app's session tools, which Claude Code in a terminal doesn't have, so there the pet only shows an error. The pet can't see Cowork or regular chats.
+- For the floating desktop pet: Xcode Command Line Tools, to build the app on your Mac. Install them with `xcode-select --install`.
 
-### 1. Plugin (bắt buộc)
+## Install
 
-Trong Claude Desktop: bấm **+** cạnh ô nhập, chọn **Plugins**, **Add marketplace**, nhập `minhhaiphan/project-pet`, rồi **Add plugin** `project-pet`.
+### 1. The plugin (required)
 
-Hoặc gõ ở ô nhập của một session Claude Code:
+In Claude Desktop: click **+** next to the message box, choose **Plugins**, then **Add marketplace**, enter `minhhaiphan/project-pet`, and **Add plugin** `project-pet`.
+
+Or type this in a Claude Code session:
 
 ```
 /plugin install project-pet --marketplace minhhaiphan/project-pet
 ```
 
-Hoặc từ Terminal:
+Or from Terminal:
 
 ```bash
 claude plugin install project-pet --marketplace minhhaiphan/project-pet
 ```
 
-Trả lời `y` khi được hỏi có thêm marketplace không, rồi chọn phạm vi user.
+Answer `y` when asked whether to add the marketplace, and choose the user scope.
 
-Sau đó mở một session mới trong tab Code. Session đầu tiên nạp plugin trở thành **nhà** của pet: khung "Pet dự án" mở ở đó, và session này đọc trạng thái mỗi 5 giây. Gõ `/pet` để mở lại khung, hoặc `/pet home` để chuyển nhà sang session khác.
+Then open a new session in the Code tab. The first session that loads the plugin becomes the pet's **home**: it reads every session's state every 5 seconds, and the Project pet pane opens there. Type `/pet` to bring the pane back, or `/pet home` to move the home to another session. If the home session stops, another session with the plugin takes over within about a minute.
 
-> Mẹo: để session nhà chạy Sonnet cho rẻ. Nút "Hỏi pet" gửi tin vào session này và tốn token theo model của nó.
+### 2. The floating desktop pet (optional)
 
-### 2. Pet nổi trên desktop (tuỳ chọn)
-
-Chạy một dòng trong Terminal:
+Run this in Terminal:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/minhhaiphan/project-pet/main/desktop/install.sh | zsh
 ```
 
-Hoặc, từ bản clone của repo: `zsh desktop/install.sh`.
+Or, from a clone of this repository: `zsh desktop/install.sh`.
 
-Script tải mã nguồn, build app cho cả chip Apple lẫn Intel, cài vào `~/Applications/ProjectPet.app`, rồi mở app. Lần sau tìm bằng Spotlight, gõ "ProjectPet". Bật **Mở cùng máy** trong bảng để pet tự chạy khi khởi động máy. Chạy lại lệnh trên để cập nhật.
+The script downloads the source, builds the app for both Apple silicon and Intel Macs, installs it to `~/Applications/ProjectPet.app` and opens it. Later, find it with Spotlight by typing "ProjectPet". Turn on **Open at login** in the panel to start the pet with your Mac. Run the command again to update.
 
-App được build ngay trên máy bạn vì nó chưa có chữ ký Developer ID của Apple. Một file `.app` tải sẵn về sẽ bị macOS chặn mở, còn app tự build thì không.
+The app is built on your Mac because it has no Apple Developer ID signature: macOS blocks a downloaded `.app` like that from opening, but not one you built yourself.
 
-## Cách dùng pet nổi
+## Using the desktop pet
 
-- **Bấm vào pet**: mở bảng danh sách. Bấm một dòng để mở session đó trong Claude.
-- **Kéo pet** để đặt ở chỗ khác. **Chuột phải**: mở chat với pet, chọn pet, đưa pet về góc màn hình, thoát.
-- **Hỏi pet**: gõ câu hỏi, Enter. Câu trả lời hiện trong session nhà; bấm **Chat với pet** để mở session đó.
-- **Phiên mới**: mô tả việc (ghi kèm thư mục nếu cần). Pet nhờ session nhà tạo một session mới, và session đó hiện trong danh sách.
-- **Đổi pet**: menu 🐾 ở cuối bảng.
+- **Click the pet** to open the project list. Click a row to open that session in Claude.
+- **Drag the pet** to move it. **Right-click** it to open the chat with the pet, choose a pet, change the language, move the pet back to a screen corner, or quit.
+- **Ask pet**: type your question and press Return (⌥Return for a new line). It goes to the pet's own **Chat with the pet** session, made on first use with the cheap model (Sonnet by default), never into one of your project sessions. Click **See reply** to open it.
+- **New session**: describe the task, adding a folder if it needs one. The pet starts a new session for it, and the session shows up in the list.
+- **Settings**: the ⚙︎ menu at the bottom of the panel changes the pet and the language.
 
-## Cách hoạt động
+## Language
 
-- Session nhà gọi công cụ quản lý session của Claude Desktop mỗi 5 giây, rồi ghi kết quả vào `~/.claude/project-pet/status.json`. Nếu session nhà đóng, một session khác có plugin sẽ tiếp quản sau khoảng một phút.
-- Mỗi session có plugin ghi các subagent đang chạy của mình vào `~/.claude/project-pet/agents/`.
-- App desktop chỉ đọc các file đó. Khi bạn bấm Hỏi pet hay Phiên mới, app ghi một file yêu cầu vào `~/.claude/project-pet/inbox/`, và session nhà thực hiện nó trong vài giây.
+The pet speaks English and Vietnamese. The default, **Auto**, follows your macOS language. Change it in any of these places; the others follow:
 
-### Thư mục cấu hình khác
+- The desktop panel: **⚙︎ Settings → Language**, or right-click the pet → **Ngôn ngữ / Language**.
+- The Project pet pane in Claude: the language buttons beside the notification switch.
+- Type `/pet lang en`, `/pet lang vi` or `/pet lang auto` in a session.
 
-Nếu bạn để thư mục cấu hình của Claude ở chỗ khác `~/.claude`, chỉ cho app biết:
+## How it works
+
+- The home session calls Claude Desktop's session tools every 5 seconds and writes the result to `~/.claude/project-pet/status.json`.
+- Every session with the plugin writes its running subagents to `~/.claude/project-pet/agents/`.
+- The desktop app only reads those files. When you use Ask pet or New session, the app writes a request file to `~/.claude/project-pet/inbox/`, and the home session passes it on to the pet's chat session within seconds.
+
+### Another config folder
+
+If Claude's config folder isn't `~/.claude`, tell the app where it is:
 
 ```bash
-defaults write local.projectpet.app dataDir /đường/dẫn/thư-mục-cấu-hình/project-pet
+defaults write local.projectpet.app dataDir /path/to/your/config/project-pet
 ```
 
-## Quyền riêng tư
+## Privacy
 
-Pet không có server và không gửi gì ra ngoài máy. Các file trong `~/.claude/project-pet` chứa tên session, tên thư mục, model và hạn mức usage của bạn. Xoá thư mục đó là xoá hết.
+The pet has no server and sends nothing off your Mac. The files in `~/.claude/project-pet` hold your session names, folder names, models and usage limits; deleting that folder deletes all of it.
 
-## Gỡ cài đặt
+## Uninstall
 
-1. Chuột phải vào pet, chọn **Thoát**, rồi xoá `~/Applications/ProjectPet.app`.
-2. Gỡ plugin: `/plugin uninstall project-pet`, hoặc trong **+ → Plugins** của Claude Desktop.
-3. Xoá dữ liệu nếu muốn: `rm -rf ~/.claude/project-pet` và `defaults delete local.projectpet.app`.
+1. Right-click the pet, choose **Quit Project Pet**, and delete `~/Applications/ProjectPet.app`.
+2. Remove the plugin: `/plugin uninstall project-pet`, or under **+ → Plugins** in Claude Desktop.
+3. Delete its data if you like: `rm -rf ~/.claude/project-pet` and `defaults delete local.projectpet.app`.
 
-## Phát triển
+## Development
 
-- Plugin: `hooks/register.tsx`. Kiểm tra bằng `claude plugin validate .` và `claude plugin test .`.
-- Chạy plugin từ thư mục khi đang sửa: `claude --plugin-dir .`.
-- App: `desktop/main.swift`, build bằng `zsh desktop/build.sh [thư-mục-đích]`. Muốn build nhanh cho một loại chip: `ARCHS=arm64 zsh desktop/build.sh`.
-- `ProjectPet --snapshot out.png [--dark] [--data-dir thư-mục]` vẽ toàn bộ giao diện ra ảnh, tiện để xem thay đổi.
+- Plugin: `hooks/register.tsx`. Check it with `claude plugin validate .` and `claude plugin test .`.
+- Run the plugin from this folder while you work on it: `claude --plugin-dir .`.
+- App: `desktop/main.swift`, built with `zsh desktop/build.sh [destination]`. For a quicker build for one kind of chip: `ARCHS=arm64 zsh desktop/build.sh`.
+- `ProjectPet --snapshot out.png [--dark] [--data-dir folder] [--lang en|vi]` draws the whole interface to an image, handy for reviewing changes.
 
-## Lưu ý
+## Note
 
-Đây là dự án cá nhân, không liên quan và không được Anthropic bảo trợ. "Claude" là thương hiệu của Anthropic.
+This is a personal project, not affiliated with or endorsed by Anthropic. "Claude" is a trademark of Anthropic.
 
-## Giấy phép
+## License
 
 [MIT](LICENSE)

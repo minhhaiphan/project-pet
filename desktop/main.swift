@@ -61,8 +61,16 @@ struct HomeInfo: Codable {
     let link: String
 }
 
+/** The pet's own chat session, where "Ask pet" and "New session" go; error says why the last message didn't. */
+struct PetChatInfo: Codable {
+    let id: String
+    let link: String?
+    let error: String?
+}
+
 struct Status: Codable {
     let home: HomeInfo?
+    let chat: PetChatInfo?
     let version: Int
     let updatedAt: Double
     let mood: String
@@ -73,14 +81,56 @@ struct Status: Codable {
     let planNote: String?
     let selfInfo: SelfInfo?
     let sessions: [PetSessionInfo]
+    /** "vi" or "en", the language the plugin currently uses; optional so older files still decode. */
+    let language: String?
 
     enum CodingKeys: String, CodingKey {
-        case home, version, updatedAt, mood, speech, counts, error, plan, planNote, sessions
+        case home, chat, version, updatedAt, mood, speech, counts, error, plan, planNote, sessions, language
         case selfInfo = "self"
     }
 }
 
 enum Mood: String { case alert, busy, happy, sleep }
+
+// MARK: - Language
+
+enum AppLanguage: String, CaseIterable {
+    case auto, vi, en
+}
+
+/** The language the UI uses right now ("vi" or "en"); the store keeps it in sync. */
+nonisolated(unsafe) var activeLanguage = "vi"
+
+/** `--lang vi|en` on the command line overrides everything. */
+let languageOverride: String? = {
+    let args = CommandLine.arguments
+    if let i = args.firstIndex(of: "--lang"), i + 1 < args.count, ["vi", "en"].contains(args[i + 1]) { return args[i + 1] }
+    return nil
+}()
+
+func savedLanguage() -> AppLanguage {
+    AppLanguage(rawValue: UserDefaults.standard.string(forKey: "language") ?? "") ?? .auto
+}
+
+/** Explicit choice, else the plugin's language from status.json, else the system language. */
+func resolveLanguage(choice: AppLanguage, statusLanguage: String?) -> String {
+    if let languageOverride { return languageOverride }
+    if choice != .auto { return choice.rawValue }
+    if let statusLanguage, ["vi", "en"].contains(statusLanguage) { return statusLanguage }
+    return (Locale.preferredLanguages.first ?? "").hasPrefix("vi") ? "vi" : "en"
+}
+
+func tr(_ vi: String, _ en: String) -> String { activeLanguage == "vi" ? vi : en }
+
+extension AppLanguage {
+    var title: String {
+        switch self {
+        case .auto: tr("Tự động (theo hệ thống)", "Automatic (system)")
+        case .vi: "Tiếng Việt"
+        case .en: "English"
+        }
+    }
+}
 
 /**
  * Where the mod writes: <Claude config folder>/project-pet. Default ~/.claude/project-pet; for another
@@ -117,22 +167,22 @@ func parseDate(_ iso: String?) -> Date? {
 func ago(_ date: Date?, now: Date) -> String {
     guard let date else { return "" }
     let s = max(0, Int(now.timeIntervalSince(date)))
-    if s < 60 { return "\(s) giây trước" }
+    if s < 60 { return tr("\(s) giây trước", "\(s)s ago") }
     let m = s / 60
-    if m < 60 { return "\(m) phút trước" }
+    if m < 60 { return tr("\(m) phút trước", "\(m) min ago") }
     let h = m / 60
-    if h < 24 { return "\(h) giờ trước" }
-    return "\(h / 24) ngày trước"
+    if h < 24 { return tr("\(h) giờ trước", "\(h)h ago") }
+    return tr("\(h / 24) ngày trước", "\(h / 24)d ago")
 }
 
-/** "5-hour limit" → "5 giờ", "Weekly · all models" → "Tuần", "Weekly · Fable" → "Fable". */
+/** "5-hour limit" → "5 giờ"/"5h", "Weekly · all models" → "Tuần"/"Week", "Weekly · Fable" → "Fable". */
 func shortLabel(_ label: String) -> String {
     let lower = label.lowercased()
-    if lower.contains("5-hour") || lower.contains("5 hour") { return "5 giờ" }
+    if lower.contains("5-hour") || lower.contains("5 hour") { return tr("5 giờ", "5h") }
     if lower.hasPrefix("weekly") {
         let rest = label.split(separator: "·", maxSplits: 1).dropFirst().first
             .map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
-        return rest.isEmpty || rest.lowercased().contains("all") ? "Tuần" : rest
+        return rest.isEmpty || rest.lowercased().contains("all") ? tr("Tuần", "Week") : rest
     }
     return label
 }
@@ -156,11 +206,61 @@ final class PetStore: ObservableObject {
     /** The last usage numbers read, kept for when a read fails, and across restarts. */
     @Published var lastPlan: [PlanWindow] = []
     @Published var lastPlanAt: Date?
+    /** The app's own choice; the effective language also looks at status.json and macOS. */
+    @Published var language: AppLanguage = savedLanguage()
+    @Published var effectiveLanguage = "vi"
 
     private var lastStates: [String: String] = [:]
     private var warnedModels: [String: String] = [:]
     private var isSeeded = false
     private var timer: Timer?
+
+    /** Works out the language in use and publishes a change so every view redraws. */
+    func refreshLanguage() {
+        syncLanguage()
+        let next = resolveLanguage(choice: language, statusLanguage: status?.language)
+        activeLanguage = next
+        if next != effectiveLanguage { effectiveLanguage = next }
+    }
+
+    /** The plugin's choice as last seen in status.json; nil until the first status arrives. */
+    private var seenPluginLanguage: String?? = nil
+    private var lastLanguagePush = Date.distantPast
+
+    /**
+     * One setting for both sides: a change made on the plugin's side (its pane, /pet lang) is followed
+     * here; otherwise the app's own choice is handed to the plugin until it reports the same.
+     */
+    /** Off while drawing a snapshot, which must not write requests for the plugin. */
+    var syncsLanguage = true
+
+    private func syncLanguage() {
+        guard syncsLanguage, let status, !isStale else { return }
+        let plugin = status.language
+        defer { seenPluginLanguage = .some(plugin) }
+        if case .some(let previous) = seenPluginLanguage, previous != plugin {
+            let picked = plugin.flatMap(AppLanguage.init(rawValue:)) ?? .auto
+            if picked != language {
+                UserDefaults.standard.set(picked.rawValue, forKey: "language")
+                language = picked
+            }
+            return
+        }
+        let wanted: String? = language == .auto ? nil : language.rawValue
+        if wanted != plugin, now.timeIntervalSince(lastLanguagePush) > 30 {
+            lastLanguagePush = now
+            _ = send(kind: "lang", text: language.rawValue)
+        }
+    }
+
+    /** The person picked a language: keep it, redraw now, and tell the plugin. */
+    func setLanguage(_ choice: AppLanguage) {
+        UserDefaults.standard.set(choice.rawValue, forKey: "language")
+        language = choice
+        lastLanguagePush = now
+        refreshLanguage()
+        _ = send(kind: "lang", text: choice.rawValue)
+    }
 
     var isStale: Bool {
         guard let status else { return true }
@@ -184,8 +284,8 @@ final class PetStore: ObservableObject {
     var isPlanOld: Bool { isStale || (status?.plan.isEmpty ?? true) }
 
     var speech: String {
-        guard let status else { return "Chưa có dữ liệu. Gõ /pet home ở một session Claude." }
-        if isStale { return "Mất liên lạc với session nhà của pet \(ago(Date(timeIntervalSince1970: status.updatedAt / 1000), now: now))." }
+        guard let status else { return tr("Chưa có dữ liệu. Gõ /pet home ở một session Claude.", "No data yet. Type /pet home in a Claude session.") }
+        if isStale { return tr("Mất liên lạc với session nhà của pet \(ago(Date(timeIntervalSince1970: status.updatedAt / 1000), now: now)).", "Lost contact with the pet's home session \(ago(Date(timeIntervalSince1970: status.updatedAt / 1000), now: now)).") }
         return status.speech
     }
 
@@ -208,6 +308,8 @@ final class PetStore: ObservableObject {
     }
 
     func openHome() { openLink(status?.home?.link) }
+    /** Where the pet answers: its chat session once there is one. */
+    func openPetChat() { openLink(status?.chat?.link ?? status?.home?.link) }
 
     func agentCount(for sessionId: String) -> Int { agents.filter { $0.sessionId == sessionId }.count }
 
@@ -232,6 +334,7 @@ final class PetStore: ObservableObject {
     }
 
     func start() {
+        refreshLanguage()
         if let data = UserDefaults.standard.data(forKey: "lastPlan"),
            let saved = try? JSONDecoder().decode([PlanWindow].self, from: data) {
             lastPlan = saved
@@ -250,8 +353,9 @@ final class PetStore: ObservableObject {
               let next = try? JSONDecoder().decode(Status.self, from: data)
         else { return } // missing, or caught mid-write: try again next tick
         if next.updatedAt != status?.updatedAt {
-            announce(next)
             status = next
+            refreshLanguage()
+            announce(next)
             if !next.plan.isEmpty && next.plan != lastPlan {
                 lastPlan = next.plan
                 lastPlanAt = Date(timeIntervalSince1970: next.updatedAt / 1000)
@@ -275,15 +379,15 @@ final class PetStore: ObservableObject {
         for s in next.sessions {
             let was = lastStates[s.id]
             if let was, was != s.state {
-                if s.state == "needs_input" { events.append(("✋ Cần bạn", s.title, s.link)) }
-                else if s.state == "failed" { events.append(("❌ Lỗi", s.title, s.link)) }
+                if s.state == "needs_input" { events.append((tr("✋ Cần bạn", "✋ Needs you"), s.title, s.link)) }
+                else if s.state == "failed" { events.append((tr("❌ Lỗi", "❌ Error"), s.title, s.link)) }
                 else if was == "working" && (s.state == "unread" || s.state == "idle") {
-                    events.append(("✅ Xong", s.title, s.link))
+                    events.append((tr("✅ Xong", "✅ Done"), s.title, s.link))
                 }
             }
             if s.state == "working", let model = s.model, s.isExpensive == true, warnedModels[s.id] != model {
                 warnedModels[s.id] = model
-                events.append(("💸 Model tốn token", "\(s.title) đang chạy \(model)", s.link))
+                events.append((tr("💸 Model tốn token", "💸 Costly model"), tr("\(s.title) đang chạy \(model)", "\(s.title) is running \(model)"), s.link))
             }
         }
         guard !events.isEmpty else { return }
@@ -348,10 +452,10 @@ enum PetSpecies: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var name: String {
         switch self {
-        case .bear: "Gấu cam"
-        case .cat: "Mèo xám"
-        case .blob: "Slime xanh"
-        case .crab: "Cua cam"
+        case .bear: tr("Gấu cam", "Orange bear")
+        case .cat: tr("Mèo xám", "Gray cat")
+        case .blob: tr("Slime xanh", "Green slime")
+        case .crab: tr("Cua cam", "Orange crab")
         }
     }
 }
@@ -671,7 +775,12 @@ struct FloatingPetView: View {
     @ObservedObject var store: PetStore
     @AppStorage("species") private var species: PetSpecies = .bear
 
+    /** Rebuilt whole when the language changes: child views with unchanged inputs would keep old text. */
     var body: some View {
+        content.id(store.effectiveLanguage)
+    }
+
+    @ViewBuilder private var content: some View {
         VStack(spacing: 4) {
             Spacer(minLength: 0)
             if store.isHovering || store.mood == .alert {
@@ -696,7 +805,7 @@ struct FloatingPetView: View {
             if !store.plan.isEmpty {
                 FloatingUsage(plan: store.plan, isStale: store.isPlanOld)
             } else if store.status != nil {
-                Text("Usage: đang chờ đọc được…")
+                Text(tr("Usage: đang chờ đọc được…", "Usage: waiting to be read…"))
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
                     .foregroundColor(.white.opacity(0.75))
                     .padding(.horizontal, 8).padding(.vertical, 4)
@@ -759,7 +868,7 @@ struct UsageStrip: View {
                         .font(.system(size: 9.5)).foregroundColor(.secondary).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity)
-                .help(w.label + (w.resetsIn.map { ", reset sau \($0)" } ?? ""))
+                .help(w.label + (w.resetsIn.map { tr(", reset sau \($0)", ", resets in \($0)") } ?? ""))
             }
         }
         .font(.system(size: 10.5))
@@ -816,11 +925,18 @@ struct SessionRow: View {
                         icon
                         VStack(alignment: .leading, spacing: 1) {
                             Text(session.title).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
-                            Text([session.folder ?? "", ago(parseDate(session.lastActivityAt), now: now),
-                                  session.contextPercent.map { "context \(Int($0))%" } ?? "",
-                                  agents > 0 ? "🐣 \(agents) subagent" : ""]
-                                .filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.system(size: 10.5)).foregroundColor(.secondary).lineLimit(1)
+                            // The subagent count stays whole; the rest of the line gives way.
+                            HStack(spacing: 0) {
+                                Text([session.folder ?? "", ago(parseDate(session.lastActivityAt), now: now),
+                                      session.contextPercent.map { "context \(Int($0))%" } ?? ""]
+                                    .filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .lineLimit(1)
+                                if agents > 0 {
+                                    Text(tr(" · 🐣 \(agents) subagent", " · 🐣 \(agents) subagent\(agents == 1 ? "" : "s")"))
+                                        .fixedSize()
+                                }
+                            }
+                            .font(.system(size: 10.5)).foregroundColor(.secondary)
                         }
                         Spacer(minLength: 4)
                         ModelBadge(session: session)
@@ -832,7 +948,7 @@ struct SessionRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(session.link == nil ? "Mở Claude" : "Mở session này trong Claude")
+        .help(session.link == nil ? tr("Mở Claude", "Open Claude") : tr("Mở session này trong Claude", "Open this session in Claude"))
     }
 
     private var icon: some View {
@@ -857,7 +973,12 @@ struct PanelView: View {
     @State private var startsAtLogin = SMAppService.mainApp.status == .enabled
     private let maxListHeight: CGFloat = 480
 
+    /** Rebuilt whole when the language changes: child views with unchanged inputs would keep old text. */
     var body: some View {
+        content.id(store.effectiveLanguage)
+    }
+
+    @ViewBuilder private var content: some View {
         let now = store.now
         let sessions = store.status?.sessions ?? []
         let needs = sessions.filter { $0.state == "needs_input" || $0.state == "failed" }
@@ -876,12 +997,12 @@ struct PanelView: View {
             }
 
             if store.isStale {
-                Text("Pet đọc trạng thái từ session \"nhà\" của nó trong Claude. Mở app Claude; nếu session nhà đã bị xoá, gõ /pet home ở một session khác.")
+                Text(tr("Pet đọc trạng thái từ session \"nhà\" của nó trong Claude. Mở app Claude; nếu session nhà đã bị xoá, gõ /pet home ở một session khác.", "The pet reads its status from its \"home\" session in Claude. Open the Claude app; if the home session was deleted, type /pet home in another session."))
                     .font(.system(size: 11)).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let error = store.status?.error {
-                Text("Lỗi: \(error)").font(.system(size: 11)).foregroundColor(.red)
+                Text(tr("Lỗi: \(error)", "Error: \(error)")).font(.system(size: 11)).foregroundColor(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -889,15 +1010,15 @@ struct PanelView: View {
                 UsageStrip(plan: store.plan)
                     .opacity(store.isPlanOld ? 0.6 : 1)
                 if store.isPlanOld, let at = store.lastPlanAt {
-                    Text("Usage: số liệu từ \(ago(at, now: now)), chưa đọc lại được.")
+                    Text(tr("Usage: số liệu từ \(ago(at, now: now)), chưa đọc lại được.", "Usage: numbers from \(ago(at, now: now)), could not be re-read."))
                         .font(.system(size: 10)).foregroundColor(.secondary)
                 }
             } else if store.status?.planNote != nil {
-                Text("Usage: Claude tạm chưa trả số liệu hạn mức. Pet tự thử lại mỗi 15 giây.")
+                Text(tr("Usage: Claude tạm chưa trả số liệu hạn mức. Pet tự thử lại mỗi 15 giây.", "Usage: Claude is not returning limit numbers right now. The pet retries every 15 seconds."))
                     .font(.system(size: 10.5)).foregroundColor(.secondary).lineLimit(2)
             }
             if let me = store.status?.selfInfo, me.isExpensive {
-                Text("💸 Session của pet đang chạy \(me.model): chat với pet thì Sonnet là đủ.")
+                Text(tr("💸 Session của pet đang chạy \(me.model): chat với pet thì Sonnet là đủ.", "💸 The pet's session is running \(me.model): Sonnet is enough for chatting with the pet."))
                     .font(.system(size: 10.5)).foregroundColor(adaptive(0xA0521C, 0xF5B980)).lineLimit(1)
             }
 
@@ -906,15 +1027,15 @@ struct PanelView: View {
             scrollable(height: listHeight(needs: needs.count, working: working.count, unread: unread.count,
                                           idle: idle.count, showsEmptyNote: sessions.isEmpty && !store.isStale)) {
                 VStack(alignment: .leading, spacing: sectionSpacing) {
-                    section("Cần bạn", needs)
-                    section("Đang chạy", working)
-                    section("Vừa xong", unread)
+                    section(tr("Cần bạn", "Needs you"), needs)
+                    section(tr("Đang chạy", "Running"), working)
+                    section(tr("Vừa xong", "Just done"), unread)
                     if !idle.isEmpty {
                         VStack(alignment: .leading, spacing: 0) {
                             Button {
                                 showIdle.toggle()
                             } label: {
-                                Text((showIdle ? "▾ " : "▸ ") + "Đang rảnh (\(idle.count))")
+                                Text((showIdle ? "▾ " : "▸ ") + tr("Đang rảnh (\(idle.count))", "Idle (\(idle.count))"))
                                     .font(.system(size: 11.5, weight: .semibold)).foregroundColor(.secondary)
                                     .frame(maxWidth: .infinity, minHeight: sectionHeaderHeight, maxHeight: sectionHeaderHeight, alignment: .leading)
                                     .contentShape(Rectangle())
@@ -924,7 +1045,7 @@ struct PanelView: View {
                         }
                     }
                     if sessions.isEmpty && !store.isStale {
-                        Text("Chưa có session nào khác đang mở.").font(.system(size: 12)).foregroundColor(.secondary)
+                        Text(tr("Chưa có session nào khác đang mở.", "No other sessions are open.")).font(.system(size: 12)).foregroundColor(.secondary)
                             .frame(height: sectionHeaderHeight)
                     }
                 }
@@ -933,17 +1054,23 @@ struct PanelView: View {
 
             Divider()
             composer
+            Divider()
             HStack {
-                Button("💬 Chat với pet") { store.openHome() }
-                    .help("Mở session nhà của pet trong Claude để chat tiếp")
-                Menu("🐾 Đổi pet") {
-                    ForEach(PetSpecies.allCases) { kind in
-                        Button((kind == species ? "✓ " : "") + kind.name) { species = kind }
+                Menu(tr("⚙︎ Cài đặt", "⚙︎ Settings")) {
+                    Section(tr("Chọn pet", "Choose pet")) {
+                        ForEach(PetSpecies.allCases) { kind in
+                            Button((kind == species ? "✓ " : "") + kind.name) { species = kind }
+                        }
+                    }
+                    Section(tr("Ngôn ngữ", "Language")) {
+                        ForEach(AppLanguage.allCases, id: \.self) { choice in
+                            Button((choice == store.language ? "✓ " : "") + choice.title) { store.setLanguage(choice) }
+                        }
                     }
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                Toggle("Mở cùng máy", isOn: $startsAtLogin)
+                Toggle(tr("Mở cùng máy", "Open at login"), isOn: $startsAtLogin)
                     .toggleStyle(.checkbox)
                     .onChange(of: startsAtLogin) { _, on in
                         do {
@@ -953,7 +1080,7 @@ struct PanelView: View {
                         }
                     }
                 Spacer()
-                Button("Thoát") { NSApp.terminate(nil) }
+                Button(tr("Thoát", "Quit")) { NSApp.terminate(nil) }
             }
             .font(.system(size: 12))
         }
@@ -964,30 +1091,48 @@ struct PanelView: View {
     /** Ask the pet, or have it start a new session: the mod in its home session does it. */
     private var composer: some View {
         let canSend = !store.isStale && store.status?.home != nil
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Picker("", selection: $composeKind) {
-                    Text("Hỏi pet").tag("chat")
-                    Text("Phiên mới").tag("new")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                TextField(composeKind == "chat" ? "Nhắn cho pet… (Enter để gửi)" : "Việc cho phiên mới, ghi kèm thư mục nếu cần…",
-                          text: $draft)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(sendDraft)
-                    .disabled(!canSend)
-                Button("Gửi", action: sendDraft).disabled(!canSend || draft.trimmingCharacters(in: .whitespaces).isEmpty)
+        let isEmpty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(alignment: .leading, spacing: 8) {
+            Picker("", selection: $composeKind) {
+                Text(tr("Hỏi pet", "Ask pet")).tag("chat")
+                Text(tr("Phiên mới", "New session")).tag("new")
             }
-            if let sentNote {
-                HStack(spacing: 6) {
-                    Text(sentNote).font(.system(size: 10.5)).foregroundColor(.secondary)
-                    Button("Xem trả lời") { store.openHome() }.buttonStyle(.link).font(.system(size: 10.5))
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+
+            // Return sends; Option-Return starts a new line, as in other macOS text fields.
+            TextField(composeKind == "chat" ? tr("Nhắn cho pet…", "Message the pet…") : tr("Việc cho phiên mới, ghi kèm thư mục nếu cần…", "Task for the new session, add a folder if needed…"),
+                      text: $draft, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .lineLimit(3...8)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.3)))
+                .onSubmit(sendDraft)
+                .onChange(of: draft) { _, text in if !text.isEmpty { sentNote = nil } }
+                .disabled(!canSend)
+
+            HStack(spacing: 6) {
+                if let sentNote {
+                    Text(sentNote).foregroundColor(.secondary).lineLimit(2)
+                    Button(tr("Xem trả lời", "See reply")) { store.openPetChat() }.buttonStyle(.link)
+                } else if let error = store.status?.chat?.error, !error.isEmpty {
+                    Text(tr("Lần gửi trước lỗi: \(error)", "Last message failed: \(error)")).foregroundColor(.orange).lineLimit(2)
+                } else if !canSend {
+                    Text(tr("Cần session nhà của pet đang mở trong Claude để gửi.", "The pet's home session must be open in Claude to send.")).foregroundColor(.secondary)
+                } else {
+                    Text(tr("Enter để gửi · ⌥Enter xuống dòng", "Return to send · ⌥Return for a new line")).foregroundColor(.secondary)
                 }
-            } else if !canSend {
-                Text("Cần session nhà của pet đang mở trong Claude để gửi.").font(.system(size: 10.5)).foregroundColor(.secondary)
+                Spacer(minLength: 8)
+                Button(tr("Gửi", "Send"), action: sendDraft)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(!canSend || isEmpty)
             }
+            .font(.system(size: 10.5))
         }
         .font(.system(size: 12))
     }
@@ -998,17 +1143,18 @@ struct PanelView: View {
         if store.send(kind: composeKind, text: text) {
             draft = ""
             sentNote = composeKind == "chat"
-                ? "Đã gửi cho pet. Trả lời hiện trong session của pet."
-                : "Đã nhờ pet tạo phiên mới; phiên mới sẽ hiện trong danh sách."
+                ? tr("Đã gửi. Pet trả lời trong phiên Chat với pet.", "Sent. The pet answers in its Chat with the pet session.")
+                : tr("Đã nhờ pet tạo phiên mới; phiên mới sẽ hiện trong danh sách.", "Asked the pet to start a new session; it will appear in the list.")
         } else {
-            sentNote = "Không ghi được yêu cầu vào ~/.claude/project-pet/inbox."
+            sentNote = tr("Không ghi được yêu cầu vào ~/.claude/project-pet/inbox.", "Could not write the request to ~/.claude/project-pet/inbox.")
         }
     }
 
-    /** "Cập nhật 3 giây trước · 10 dự án". */
+    /** "Cập nhật 3 giây trước · 10 dự án" / "Updated 3s ago · 10 projects". */
     private func headerLine(sessions: [PetSessionInfo], now: Date) -> String {
         guard let status = store.status else { return "" }
-        return "Cập nhật \(ago(Date(timeIntervalSince1970: status.updatedAt / 1000), now: now)) · \(sessions.count) dự án"
+        let when = ago(Date(timeIntervalSince1970: status.updatedAt / 1000), now: now)
+        return tr("Cập nhật \(when) · \(sessions.count) dự án", "Updated \(when) · \(sessions.count) project\(sessions.count == 1 ? "" : "s")")
     }
 
     /** The list's height from its rows, which all have fixed heights. */
@@ -1161,9 +1307,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showMenu(_ event: NSEvent) {
         let menu = NSMenu()
-        menu.addItem(withTitle: "Mở danh sách dự án", action: #selector(menuPanel), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Mở chat với pet", action: #selector(menuChat), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Mở Claude", action: #selector(menuClaude), keyEquivalent: "").target = self
+        menu.addItem(withTitle: tr("Mở danh sách dự án", "Open project list"), action: #selector(menuPanel), keyEquivalent: "").target = self
+        menu.addItem(withTitle: tr("Mở chat với pet", "Open chat with pet"), action: #selector(menuChat), keyEquivalent: "").target = self
+        menu.addItem(withTitle: tr("Mở Claude", "Open Claude"), action: #selector(menuClaude), keyEquivalent: "").target = self
         let speciesMenu = NSMenu()
         let current = PetSpecies(rawValue: UserDefaults.standard.string(forKey: "species") ?? "") ?? .bear
         for kind in PetSpecies.allCases {
@@ -1172,19 +1318,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.representedObject = kind.rawValue
             item.state = kind == current ? .on : .off
         }
-        let speciesItem = menu.addItem(withTitle: "Chọn pet", action: nil, keyEquivalent: "")
+        let speciesItem = menu.addItem(withTitle: tr("Chọn pet", "Choose pet"), action: nil, keyEquivalent: "")
         menu.setSubmenu(speciesMenu, for: speciesItem)
-        menu.addItem(withTitle: "Đưa pet về góc màn hình", action: #selector(menuReset), keyEquivalent: "").target = self
+        let languageMenu = NSMenu()
+        for choice in AppLanguage.allCases {
+            let item = languageMenu.addItem(withTitle: choice.title, action: #selector(menuLanguage(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = choice.rawValue
+            item.state = choice == store.language ? .on : .off
+        }
+        let languageItem = menu.addItem(withTitle: "Ngôn ngữ / Language", action: nil, keyEquivalent: "")
+        menu.setSubmenu(languageMenu, for: languageItem)
+        menu.addItem(withTitle: tr("Đưa pet về góc màn hình", "Move pet to screen corner"), action: #selector(menuReset), keyEquivalent: "").target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Thoát Pet dự án", action: #selector(menuQuit), keyEquivalent: "").target = self
+        menu.addItem(withTitle: tr("Thoát Pet dự án", "Quit Project Pet"), action: #selector(menuQuit), keyEquivalent: "").target = self
         NSMenu.popUpContextMenu(menu, with: event, for: hosting)
     }
 
     @objc private func menuPanel() { togglePanel() }
     @objc private func menuClaude() { openClaude() }
-    @objc private func menuChat() { store.openHome() }
+    @objc private func menuChat() { store.openPetChat() }
     @objc private func menuSpecies(_ item: NSMenuItem) {
         if let raw = item.representedObject as? String { UserDefaults.standard.set(raw, forKey: "species") }
+    }
+    @objc private func menuLanguage(_ item: NSMenuItem) {
+        if let raw = item.representedObject as? String, let choice = AppLanguage(rawValue: raw) { store.setLanguage(choice) }
     }
     @objc private func menuQuit() { NSApp.terminate(nil) }
     @objc private func menuReset() {
@@ -1199,7 +1357,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 func renderSnapshot(to path: String, dark: Bool) {
     let store = PetStore()
+    store.syncsLanguage = false
     store.load()
+    store.refreshLanguage()
     let view = HStack(alignment: .top, spacing: 16) {
         VStack(spacing: 10) {
             ForEach(PetSpecies.allCases) { kind in

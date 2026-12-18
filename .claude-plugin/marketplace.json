@@ -1,0 +1,17 @@
+{
+  "name": "project-pet",
+  "owner": {
+    "name": "minhhaiphan",
+    "url": "https://github.com/minhhaiphan"
+  },
+  "metadata": {
+    "description": "Pet dự án: pet theo dõi session Claude Code trong Claude Desktop."
+  },
+  "plugins": [
+    {
+      "name": "project-pet",
+      "source": "./",
+      "description": "Pet theo dõi mọi session Claude Code trong Claude Desktop, kèm pet nổi trên desktop macOS."
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "name": "project-pet",
+  "version": "0.2.0",
+  "description": "Pet theo dõi mọi session Claude Code trong Claude Desktop: đang chạy, vừa xong, cần bạn, subagent, model tốn token và hạn mức usage. Kèm pet nổi trên desktop macOS.",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "minhhaiphan",
+    "url": "https://github.com/minhhaiphan"
+  },
+  "homepage": "https://github.com/minhhaiphan/project-pet",
+  "repository": "https://github.com/minhhaiphan/project-pet",
+  "license": "MIT",
+  "keywords": [
+    "pet",
+    "sessions",
+    "usage",
+    "subagents",
+    "macos",
+    "claude-desktop"
+  ]
+}

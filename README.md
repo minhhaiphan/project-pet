@@ -66,10 +66,11 @@ The app is built on your Mac because it has no Apple Developer ID signature: mac
 ## Using the desktop pet
 
 - **Click the pet** to open the project list. Click a row to open that session in Claude.
-- **Drag the pet** to move it. **Right-click** it to open the chat with the pet, choose a pet, change the language, move the pet back to a screen corner, or quit.
+- **Drag the pet** to move it. **Right-click** it to open the chat with the pet, choose a pet, change the language, move the pet back to a screen corner, show or hide the Dock icon, or quit.
+- **Dock icon**: click it to bring the pet forward and open the project list, right-click it for quick actions. Its badge shows how many sessions are waiting for you.
 - **Ask pet**: type your question and press Return (⌥Return for a new line). It goes to the pet's own **Chat with the pet** session, made on first use with the cheap model (Sonnet by default), never into one of your project sessions. Click **See reply** to open it.
 - **New session**: describe the task, adding a folder if it needs one. The pet starts a new session for it, and the session shows up in the list.
-- **Settings**: the ⚙︎ menu at the bottom of the panel changes the pet and the language.
+- **Settings**: the ⚙︎ menu at the bottom of the panel changes the pet and the language, and turns the Dock icon on or off.
 
 ## Language
 

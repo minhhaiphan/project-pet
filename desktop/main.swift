@@ -3,6 +3,7 @@
 // the pet's home session every few seconds. Build with ./build.sh.
 
 import AppKit
+import Combine
 import ServiceManagement
 import SwiftUI
 import UserNotifications
@@ -349,6 +350,7 @@ final class PetStore: ObservableObject {
     func load() {
         now = Date()
         loadAgents()
+        defer { updateDockBadge() }
         guard let data = try? Data(contentsOf: statusURL),
               let next = try? JSONDecoder().decode(Status.self, from: data)
         else { return } // missing, or caught mid-write: try again next tick
@@ -362,6 +364,19 @@ final class PetStore: ObservableObject {
                 UserDefaults.standard.set(try? JSONEncoder().encode(next.plan), forKey: "lastPlan")
                 UserDefaults.standard.set(lastPlanAt, forKey: "lastPlanAt")
             }
+        }
+    }
+
+    private var dockBadge: String?
+
+    /** The Dock icon shows how many sessions wait for you. */
+    private func updateDockBadge() {
+        guard let app = NSApp else { return } // snapshot mode has no running app
+        let waiting = counts.needs + counts.failed
+        let label = waiting > 0 ? "\(waiting)" : nil
+        if label != dockBadge {
+            dockBadge = label
+            app.dockTile.badgeLabel = label
         }
     }
 
@@ -443,6 +458,15 @@ func openClaude() {
     if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") {
         NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
     }
+}
+
+/** Whether the app has a Dock icon (and its menu bar while active). On unless turned off in Settings. */
+func showsInDock() -> Bool { UserDefaults.standard.object(forKey: "showInDock") as? Bool ?? true }
+
+@MainActor
+func setShowsInDock(_ on: Bool) {
+    UserDefaults.standard.set(on, forKey: "showInDock")
+    NSApp.setActivationPolicy(on ? .regular : .accessory)
 }
 
 // MARK: - The pet drawing (original pixel critters; the bear matches the mod's pane)
@@ -967,6 +991,7 @@ struct PanelView: View {
     var scrolls = true
     @AppStorage("showIdle") private var showIdle = true
     @AppStorage("species") private var species: PetSpecies = .bear
+    @AppStorage("showInDock") private var showInDock = true
     @State private var draft = ""
     @State private var composeKind = "chat"
     @State private var sentNote: String?
@@ -1065,6 +1090,12 @@ struct PanelView: View {
                     Section(tr("Ngôn ngữ", "Language")) {
                         ForEach(AppLanguage.allCases, id: \.self) { choice in
                             Button((choice == store.language ? "✓ " : "") + choice.title) { store.setLanguage(choice) }
+                        }
+                    }
+                    Section {
+                        Button((showInDock ? "✓ " : "") + tr("Hiện icon trên Dock", "Show icon in Dock")) {
+                            showInDock.toggle()
+                            setShowsInDock(showInDock)
                         }
                     }
                 }
@@ -1236,10 +1267,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var panel: NSPanel!
     var hosting: PetHostingView!
     let popover = NSPopover()
+    private var languageWatch: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Notifier.setUp()
         store.start()
+        buildMainMenu()
+        languageWatch = store.$effectiveLanguage.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.buildMainMenu() }
+        }
 
         hosting = PetHostingView(rootView: FloatingPetView(store: store))
         hosting.frame = NSRect(origin: .zero, size: petWindowSize)
@@ -1269,6 +1305,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--show-panel") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.togglePanel() }
         }
+    }
+
+    /** A click on the Dock icon brings the pet forward and opens its panel. */
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        panel.orderFrontRegardless()
+        if !popover.isShown { togglePanel() }
+        return false
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        menu.addItem(withTitle: tr("Mở danh sách dự án", "Open project list"), action: #selector(menuPanel), keyEquivalent: "").target = self
+        menu.addItem(withTitle: tr("Mở chat với pet", "Open chat with pet"), action: #selector(menuChat), keyEquivalent: "").target = self
+        menu.addItem(withTitle: tr("Mở Claude", "Open Claude"), action: #selector(menuClaude), keyEquivalent: "").target = self
+        menu.addItem(withTitle: tr("Đưa pet về góc màn hình", "Move pet to screen corner"), action: #selector(menuReset), keyEquivalent: "").target = self
+        return menu
+    }
+
+    /** The menu bar while the app is active; its Edit menu also makes copy and paste work in the message box. */
+    private func buildMainMenu() {
+        let main = NSMenu()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: tr("Giới thiệu Pet dự án", "About Project Pet"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: tr("Mở danh sách dự án", "Open project list"), action: #selector(menuPanel), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: tr("Mở chat với pet", "Open chat with pet"), action: #selector(menuChat), keyEquivalent: "").target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: tr("Ẩn icon khỏi Dock", "Remove icon from Dock"), action: #selector(menuToggleDock), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: tr("Ẩn Pet dự án", "Hide Project Pet"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: tr("Thoát Pet dự án", "Quit Project Pet"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        main.setSubmenu(appMenu, for: main.addItem(withTitle: "Project Pet", action: nil, keyEquivalent: ""))
+
+        let edit = NSMenu(title: tr("Sửa", "Edit"))
+        edit.addItem(withTitle: tr("Hoàn tác", "Undo"), action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: tr("Làm lại", "Redo"), action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: tr("Cắt", "Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: tr("Sao chép", "Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: tr("Dán", "Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: tr("Chọn tất cả", "Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        main.setSubmenu(edit, for: main.addItem(withTitle: edit.title, action: nil, keyEquivalent: ""))
+        NSApp.mainMenu = main
     }
 
     private func savedOrigin() -> NSPoint {
@@ -1330,10 +1409,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let languageItem = menu.addItem(withTitle: "Ngôn ngữ / Language", action: nil, keyEquivalent: "")
         menu.setSubmenu(languageMenu, for: languageItem)
         menu.addItem(withTitle: tr("Đưa pet về góc màn hình", "Move pet to screen corner"), action: #selector(menuReset), keyEquivalent: "").target = self
+        let dockItem = menu.addItem(withTitle: tr("Hiện icon trên Dock", "Show icon in Dock"), action: #selector(menuToggleDock), keyEquivalent: "")
+        dockItem.target = self
+        dockItem.state = showsInDock() ? .on : .off
         menu.addItem(.separator())
         menu.addItem(withTitle: tr("Thoát Pet dự án", "Quit Project Pet"), action: #selector(menuQuit), keyEquivalent: "").target = self
         NSMenu.popUpContextMenu(menu, with: event, for: hosting)
     }
+
+    @objc private func menuToggleDock() { setShowsInDock(!showsInDock()) }
 
     @objc private func menuPanel() { togglePanel() }
     @objc private func menuClaude() { openClaude() }
@@ -1445,7 +1529,7 @@ if let i = arguments.firstIndex(of: "--snapshot"), i + 1 < arguments.count {
 }
 
 let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
+app.setActivationPolicy(showsInDock() ? .regular : .accessory)
 let delegate = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegate
 app.run()

@@ -7,7 +7,7 @@ here=${0:A:h}
 dest=${1:-$HOME/Applications}
 app="$dest/ProjectPet.app"
 archs=(${=ARCHS:-arm64 x86_64})
-version=0.3.0
+version=0.3.1
 
 if ! xcrun --find swiftc >/dev/null 2>&1; then
   echo "Cần Xcode Command Line Tools để build. Chạy: xcode-select --install" >&2
@@ -28,7 +28,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
-  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleVersion</key><string>3</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>

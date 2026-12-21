@@ -66,10 +66,11 @@ App được build ngay trên máy bạn vì nó chưa có chữ ký Developer I
 ## Cách dùng pet nổi
 
 - **Bấm vào pet**: mở bảng danh sách. Bấm một dòng để mở session đó trong Claude.
-- **Kéo pet** để đặt ở chỗ khác. **Chuột phải**: mở chat với pet, chọn pet, đổi ngôn ngữ, đưa pet về góc màn hình, thoát.
+- **Kéo pet** để đặt ở chỗ khác. **Chuột phải**: mở chat với pet, chọn pet, đổi ngôn ngữ, đưa pet về góc màn hình, bật/tắt icon trên Dock, thoát.
+- **Icon trên Dock**: bấm để đưa pet lên trên cùng và mở bảng danh sách, chuột phải để có các thao tác nhanh. Số trên icon là số session đang chờ bạn.
 - **Hỏi pet**: gõ câu hỏi rồi Enter (⌥Enter để xuống dòng). Tin được gửi vào phiên **Chat với pet** riêng của pet, tạo ở lần dùng đầu với model rẻ (mặc định Sonnet), không bao giờ lọt vào session dự án của bạn. Bấm **Xem trả lời** để mở phiên đó.
 - **Phiên mới**: mô tả việc (ghi kèm thư mục nếu cần). Pet tạo một session mới cho việc đó, và session này hiện trong danh sách.
-- **Cài đặt**: menu ⚙︎ ở cuối bảng để đổi pet và ngôn ngữ.
+- **Cài đặt**: menu ⚙︎ ở cuối bảng để đổi pet, ngôn ngữ và bật/tắt icon trên Dock.
 
 ## Ngôn ngữ
 
